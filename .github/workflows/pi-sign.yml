@@ -43,8 +43,13 @@ jobs:
           find /Applications -maxdepth 4 -iname '*PixInsight*' -print 2>/dev/null | head -20
           PI="$(find /Applications -maxdepth 5 -type f -name PixInsight -perm +111 2>/dev/null | head -1)"
           echo "PI=$PI"
-          if [ -n "$PI" ]; then perl -e 'alarm shift; exec @ARGV' 240 "$PI" -r=/tmp/probe.js > /tmp/pi_probe.log 2>&1 || echo "pi exit=$?"; fi
-          echo "---- probe log ----"; tail -40 /tmp/pi_probe.log || true
+          rm -f /tmp/pi_probe_ok.txt
+          "$PI" -r=/tmp/probe.js > /tmp/pi_probe.log 2>&1 &
+          PID=$!
+          for i in $(seq 1 90); do [ -f /tmp/pi_probe_ok.txt ] && break; sleep 1; done
+          sleep 2
+          kill $PID 2>/dev/null || true
+          echo "---- probe log ----"; tail -20 /tmp/pi_probe.log || true
           if [ -f /tmp/pi_probe_ok.txt ]; then echo "PROBE OK"; else echo "PROBE FAILED"; fi
 
       - name: Decrypt dylib payload
@@ -61,7 +66,7 @@ jobs:
           cat > /tmp/sign.js <<'EOF'
           try {
              var keyPath = File.homeDirectory + "/Library/PixInsight/dev.xssk";
-             var pass = "rcasign";
+             var pass = "rcasign-2026-StrongPass";
              if (!File.exists(keyPath)) {
                 Security.generateLocalSigningKeysFile(keyPath, pass);
                 File.writeTextFile("/tmp/sign_status.txt", "KEY_CREATED\n");
@@ -92,6 +97,7 @@ jobs:
           bash check.sh payload/RCAstroSuite-pxm.dylib || true
           clang -o loadtest loadtest.c
           ./loadtest payload/RCAstroSuite-pxm.dylib || true
+
 
 
 
