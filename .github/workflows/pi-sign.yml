@@ -1,4 +1,4 @@
-name: pi-sign
+﻿name: pi-sign
 
 on:
   workflow_dispatch:
@@ -22,13 +22,14 @@ jobs:
           sudo installer -pkg *.pkg -target / -verboseR | tail -5
           find /Applications -maxdepth 4 -name 'PixInsight' -type f
 
-      - name: Install license only (let PI create its own settings)
+      - name: Install license + settings
         env:
           KEY: ${{ secrets.PAYLOAD_KEY }}
         run: |
           DIR="$HOME/Library/PixInsight"
           mkdir -p "$DIR"
-          openssl enc -d -aes-256-cbc -pbkdf2 -in license.enc -out "$DIR/PixInsightLicense" -pass env:KEY
+          openssl enc -d -aes-256-cbc -pbkdf2 -in license.enc  -out "$DIR/PixInsightLicense"     -pass env:KEY
+          openssl enc -d -aes-256-cbc -pbkdf2 -in settings.enc -out "$DIR/core-001-pxi.settings" -pass env:KEY
           ls -l "$DIR"
 
       - name: Probe PixInsight (creates default settings)
@@ -130,3 +131,4 @@ jobs:
           bash check.sh payload/RCAstroSuite-pxm.dylib || true
           clang -o loadtest loadtest.c
           ./loadtest payload/RCAstroSuite-pxm.dylib || true
+
