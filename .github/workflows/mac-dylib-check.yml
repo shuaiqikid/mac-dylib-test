@@ -14,6 +14,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Decrypt payload
+        env:
+          PAYLOAD_KEY: ${{ secrets.PAYLOAD_KEY }}
+        run: |
+          mkdir -p payload
+          openssl enc -d -aes-256-cbc -pbkdf2 -in payload.enc -out payload/RCAstroSuite-pxm.dylib -pass env:PAYLOAD_KEY
+          ls -l payload
+          shasum -a 256 payload/RCAstroSuite-pxm.dylib
+
       - name: Host info
         run: |
           uname -a
@@ -27,8 +36,3 @@ jobs:
         run: |
           clang -o loadtest loadtest.c
           ./loadtest payload/RCAstroSuite-pxm.dylib || true
-
-      - name: Timing sanity (optional, 60s)
-        run: |
-          # only proves the process can start; PI itself is not available on CI
-          echo "skip (needs PixInsight host)"
