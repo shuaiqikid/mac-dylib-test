@@ -1,4 +1,4 @@
-﻿name: pi-sign
+name: pi-sign
 
 on:
   workflow_dispatch:
@@ -32,20 +32,19 @@ jobs:
           openssl enc -d -aes-256-cbc -pbkdf2 -in settings.enc -out "$DIR/core-001-pxi.settings" -pass env:KEY
           ls -l "$DIR"
 
-      - name: Probe PixInsight (creates default settings)
+      - name: Probe PixInsight scripting
         run: |
           cat > /tmp/probe.js <<'EOF'
           File.writeTextFile("/tmp/pi_probe_ok.txt", "ok");
           EOF
           PI="$(find /Applications -maxdepth 5 -type f -name PixInsight -perm +111 2>/dev/null | head -1)"
           rm -f /tmp/pi_probe_ok.txt
-          "$PI" -r=/tmp/probe.js > /tmp/pi_probe.log 2>&1 &
+          "$PI" --no-splash --no-startup-check-updates --no-startup-gui-messages -r=/tmp/probe.js > /tmp/pi_probe.log 2>&1 &
           PID=$!
           for i in $(seq 1 90); do [ -f /tmp/pi_probe_ok.txt ] && break; sleep 1; done
           sleep 2
           kill $PID 2>/dev/null || true
           if [ -f /tmp/pi_probe_ok.txt ]; then echo "PROBE OK"; else echo "PROBE FAILED"; fi
-          ls -l "$HOME/Library/PixInsight" || true
 
       - name: Decrypt dylib payload
         env:
@@ -54,6 +53,7 @@ jobs:
           mkdir -p payload
           openssl enc -d -aes-256-cbc -pbkdf2 -in payload.enc -out payload/RCAstroSuite-pxm.dylib -pass env:KEY
           shasum -a 256 payload/RCAstroSuite-pxm.dylib
+          cp payload/RCAstroSuite-pxm.dylib /tmp/RCAstroSuite-pxm.dylib
 
       - name: Sign module with PI developer identity
         run: |
@@ -69,37 +69,18 @@ jobs:
              File.writeTextFile("/tmp/sign_status.txt", "ERR " + e.toString() + "\n");
           }
           EOF
-          cp payload/RCAstroSuite-pxm.dylib /tmp/RCAstroSuite-pxm.dylib
           PI="$(find /Applications -maxdepth 5 -type f -name PixInsight -perm +111 2>/dev/null | head -1)"
-          "$PI" -r=/tmp/sign.js > /tmp/pi_sign.log 2>&1 &
+          "$PI" --no-splash --no-startup-check-updates --no-startup-gui-messages -r=/tmp/sign.js > /tmp/pi_sign.log 2>&1 &
           PID=$!
           for i in $(seq 1 120); do [ -f /tmp/sign_status.txt ] && break; sleep 1; done
           sleep 2
           kill $PID 2>/dev/null || true
           cat /tmp/sign_status.txt 2>/dev/null || echo "(no status)"
-          ls -l /tmp/RCAstroSuite-pxm.xsgn 2>/dev/null || true
+          ls -l /tmp/RCAstroSuite-pxm.dylib /tmp/RCAstroSuite-pxm.xsgn 2>/dev/null || true
+          sudo cp /tmp/RCAstroSuite-pxm.dylib /Applications/PixInsight/bin/ || true
+          sudo cp /tmp/RCAstroSuite-pxm.xsgn   /Applications/PixInsight/bin/ || true
 
-      - name: Install module + register in settings
-        run: |
-          sudo cp payload/RCAstroSuite-pxm.dylib /Applications/PixInsight/bin/
-          sudo cp /tmp/RCAstroSuite-pxm.xsgn     /Applications/PixInsight/bin/
-          python3 - <<'PY'
-          import os
-          p = os.path.expanduser("~/Library/PixInsight/core-001-pxi.settings")
-          s = open(p).read()
-          ent = '<v k="00000901" t="s">@pxi_bin_dir/RCAstroSuite-pxm.dylib</v>'
-          if "RCAstroSuite-pxm.dylib" not in s:
-              if '<i k="Modules">' in s:
-                  s = s.replace('<i k="Modules">', '<i k="Modules">' + ent, 1)
-              else:
-                  s = s.replace('</xsdt>', '<i k="Modules">' + ent + '</i></xsdt>', 1)
-              open(p, "w").write(s)
-              print("module registered")
-          else:
-              print("already registered")
-          PY
-
-      - name: License probe (load module + run BXT)
+      - name: License probe (load module with -m + run BXT)
         run: |
           cat > /tmp/lic.js <<'EOF'
           var names = [];
@@ -117,18 +98,17 @@ jobs:
           EOF
           rm -f /tmp/lic_result.txt /tmp/mod_names.txt
           PI="$(find /Applications -maxdepth 5 -type f -name PixInsight -perm +111 2>/dev/null | head -1)"
-          "$PI" -r=/tmp/lic.js > /tmp/pi_lic.log 2>&1 &
+          "$PI" --no-splash --no-startup-check-updates --no-startup-gui-messages -m=/tmp/RCAstroSuite-pxm.dylib -r=/tmp/lic.js > /tmp/pi_lic.log 2>&1 &
           PID=$!
           for i in $(seq 1 120); do [ -f /tmp/lic_result.txt ] && break; sleep 1; done
           sleep 2
           kill $PID 2>/dev/null || true
           echo "---- globals ----"; cat /tmp/mod_names.txt 2>/dev/null || echo "(none)"
           echo "---- result ----"; cat /tmp/lic_result.txt 2>/dev/null || echo "(none)"
-          echo "---- pi log ----"; tail -20 /tmp/pi_lic.log || true
+          echo "---- pi log ----"; tail -30 /tmp/pi_lic.log || true
 
       - name: Structure check
         run: |
           bash check.sh payload/RCAstroSuite-pxm.dylib || true
           clang -o loadtest loadtest.c
           ./loadtest payload/RCAstroSuite-pxm.dylib || true
-
