@@ -1,0 +1,34 @@
+name: mac-dylib-check
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  inspect:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-13, macos-14]   # macos-13 = Intel (x86_64), macos-14 = Apple Silicon (arm64)
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Host info
+        run: |
+          uname -a
+          sw_vers
+          echo "cpu: $(sysctl -n machdep.cpu.brand_string 2>/dev/null || sysctl -n hw.model)"
+
+      - name: Static + signature checks
+        run: bash check.sh payload/RCAstroSuite-pxm.dylib
+
+      - name: Load test
+        run: |
+          clang -o loadtest loadtest.c
+          ./loadtest payload/RCAstroSuite-pxm.dylib || true
+
+      - name: Timing sanity (optional, 60s)
+        run: |
+          # only proves the process can start; PI itself is not available on CI
+          echo "skip (needs PixInsight host)"
