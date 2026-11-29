@@ -39,9 +39,11 @@ jobs:
           File.writeTextFile("/tmp/pi_probe_ok.txt", "ok");
           console.writeln("PI_PROBE_END");
           EOF
-          PI="$(ls -d /Applications/PixInsight*.app | head -1)/Contents/MacOS/PixInsight"
+          echo "---- /Applications ----"; ls /Applications | head -30
+          find /Applications -maxdepth 4 -iname '*PixInsight*' -print 2>/dev/null | head -20
+          PI="$(find /Applications -maxdepth 5 -type f -name PixInsight -perm +111 2>/dev/null | head -1)"
           echo "PI=$PI"
-          timeout 240 "$PI" -r=/tmp/probe.js > /tmp/pi_probe.log 2>&1 || echo "pi exit=$?"
+          if [ -n "$PI" ]; then perl -e 'alarm shift; exec @ARGV' 240 "$PI" -r=/tmp/probe.js > /tmp/pi_probe.log 2>&1 || echo "pi exit=$?"; fi
           echo "---- probe log ----"; tail -40 /tmp/pi_probe.log || true
           if [ -f /tmp/pi_probe_ok.txt ]; then echo "PROBE OK"; else echo "PROBE FAILED"; fi
 
@@ -69,8 +71,9 @@ jobs:
           console.writeln("signature written: " + out);
           EOF
           cp payload/RCAstroSuite-pxm.dylib /tmp/RCAstroSuite-pxm.dylib
-          PI="$(ls -d /Applications/PixInsight*.app | head -1)/Contents/MacOS/PixInsight"
-          timeout 240 "$PI" -r=/tmp/sign.js > /tmp/pi_sign.log 2>&1 || echo "sign exit=$?"
+          PI="$(find /Applications -maxdepth 5 -type f -name PixInsight -perm +111 2>/dev/null | head -1)"
+          echo "PI=$PI"
+          if [ -n "$PI" ]; then perl -e 'alarm shift; exec @ARGV' 240 "$PI" -r=/tmp/sign.js > /tmp/pi_sign.log 2>&1 || echo "sign exit=$?"; fi
           echo "---- sign log ----"; tail -40 /tmp/pi_sign.log || true
           ls -l /tmp/RCAstroSuite-pxm.xsgn || true
           head -20 /tmp/RCAstroSuite-pxm.xsgn 2>/dev/null || true
@@ -80,4 +83,5 @@ jobs:
           bash check.sh payload/RCAstroSuite-pxm.dylib || true
           clang -o loadtest loadtest.c
           ./loadtest payload/RCAstroSuite-pxm.dylib || true
+
 
