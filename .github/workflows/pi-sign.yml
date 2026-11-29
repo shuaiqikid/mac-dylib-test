@@ -95,9 +95,12 @@ jobs:
       - name: Install module + license probe
         run: |
           sudo cp payload/RCAstroSuite-pxm.dylib /Applications/PixInsight/bin/
-          sudo cp /tmp/RCAstroSuite-pxm.xsgn /Applications/PixInsight/bin/
+          # no .xsgn on purpose: test whether PI loads unsigned modules headless
           ls -l /Applications/PixInsight/bin/RCAstroSuite-pxm.*
           cat > /tmp/lic.js <<'EOF'
+          var names = [];
+          for (var k in this) { if (/Terminator/i.test(k)) names.push(k); }
+          File.writeTextFile("/tmp/mod_names.txt", names.join(",") + "\n");
           try {
              var P = new BlurXTerminator;
              File.writeTextFile("/tmp/lic_result.txt", "CREATED\n");
@@ -115,6 +118,7 @@ jobs:
           for i in $(seq 1 120); do [ -f /tmp/lic_result.txt ] && break; sleep 1; done
           sleep 2
           kill $PID 2>/dev/null || true
+          echo "---- globals ----"; cat /tmp/mod_names.txt 2>/dev/null || echo "(no names)"
           echo "---- license probe ----"; cat /tmp/lic_result.txt 2>/dev/null || echo "(no result)"
           echo "---- pi log ----"; tail -30 /tmp/pi_lic.log || true
       - name: Structure check
@@ -122,6 +126,7 @@ jobs:
           bash check.sh payload/RCAstroSuite-pxm.dylib || true
           clang -o loadtest loadtest.c
           ./loadtest payload/RCAstroSuite-pxm.dylib || true
+
 
 
 
