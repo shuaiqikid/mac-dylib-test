@@ -92,11 +92,37 @@ jobs:
           ls -l /tmp/RCAstroSuite-pxm.xsgn || true
           head -20 /tmp/RCAstroSuite-pxm.xsgn 2>/dev/null || true
 
+      - name: Install module + license probe
+        run: |
+          cp payload/RCAstroSuite-pxm.dylib /Applications/PixInsight/bin/
+          cp /tmp/RCAstroSuite-pxm.xsgn /Applications/PixInsight/bin/
+          ls -l /Applications/PixInsight/bin/RCAstroSuite-pxm.*
+          cat > /tmp/lic.js <<'EOF'
+          try {
+             var P = new BlurXTerminator;
+             File.writeTextFile("/tmp/lic_result.txt", "CREATED\n");
+             var w = new ImageWindow(64, 64, 3);
+             P.executeOn(w.mainView);
+             File.writeTextFile("/tmp/lic_result.txt", "EXECUTED\n");
+          } catch (e) {
+             File.writeTextFile("/tmp/lic_result.txt", "ERR " + e.toString() + "\n");
+          }
+          EOF
+          rm -f /tmp/lic_result.txt
+          PI="$(find /Applications -maxdepth 5 -type f -name PixInsight -perm +111 2>/dev/null | head -1)"
+          "$PI" -r=/tmp/lic.js > /tmp/pi_lic.log 2>&1 &
+          PID=$!
+          for i in $(seq 1 120); do [ -f /tmp/lic_result.txt ] && break; sleep 1; done
+          sleep 2
+          kill $PID 2>/dev/null || true
+          echo "---- license probe ----"; cat /tmp/lic_result.txt 2>/dev/null || echo "(no result)"
+          echo "---- pi log ----"; tail -30 /tmp/pi_lic.log || true
       - name: Structure check
         run: |
           bash check.sh payload/RCAstroSuite-pxm.dylib || true
           clang -o loadtest loadtest.c
           ./loadtest payload/RCAstroSuite-pxm.dylib || true
+
 
 
 
