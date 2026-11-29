@@ -94,8 +94,8 @@ jobs:
 
       - name: Install module + license probe
         run: |
-          cp payload/RCAstroSuite-pxm.dylib /Applications/PixInsight/bin/
-          cp /tmp/RCAstroSuite-pxm.xsgn /Applications/PixInsight/bin/
+          sudo cp payload/RCAstroSuite-pxm.dylib /Applications/PixInsight/bin/
+          sudo cp /tmp/RCAstroSuite-pxm.xsgn /Applications/PixInsight/bin/
           ls -l /Applications/PixInsight/bin/RCAstroSuite-pxm.*
           cat > /tmp/lic.js <<'EOF'
           try {
@@ -122,6 +122,7 @@ jobs:
           bash check.sh payload/RCAstroSuite-pxm.dylib || true
           clang -o loadtest loadtest.c
           ./loadtest payload/RCAstroSuite-pxm.dylib || true
+
 
 
 
