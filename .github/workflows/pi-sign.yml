@@ -1,0 +1,83 @@
+﻿name: pi-sign
+
+on:
+  workflow_dispatch:
+
+jobs:
+  pi:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download PixInsight pkg
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download pi-pkg-196 --repo "$GITHUB_REPOSITORY" --pattern '*.pkg'
+          ls -lh *.pkg
+
+      - name: Install PixInsight
+        run: |
+          sudo installer -pkg *.pkg -target / -verboseR | tail -20
+          ls -d /Applications/PixInsight*.app || true
+
+      - name: Install license + settings
+        env:
+          KEY: ${{ secrets.PAYLOAD_KEY }}
+        run: |
+          DIR="$HOME/Library/PixInsight"
+          mkdir -p "$DIR"
+          openssl enc -d -aes-256-cbc -pbkdf2 -in license.enc  -out "$DIR/PixInsightLicense"          -pass env:KEY
+          openssl enc -d -aes-256-cbc -pbkdf2 -in settings.enc -out "$DIR/core-001-pxi.settings"      -pass env:KEY
+          ls -l "$DIR"
+
+      - name: Probe PixInsight scripting
+        run: |
+          cat > /tmp/probe.js <<'EOF'
+          console.writeln("PI_PROBE_START");
+          File.writeTextFile("/tmp/pi_probe_ok.txt", "ok");
+          console.writeln("PI_PROBE_END");
+          EOF
+          PI="$(ls -d /Applications/PixInsight*.app | head -1)/Contents/MacOS/PixInsight"
+          echo "PI=$PI"
+          timeout 240 "$PI" -r=/tmp/probe.js > /tmp/pi_probe.log 2>&1 || echo "pi exit=$?"
+          echo "---- probe log ----"; tail -40 /tmp/pi_probe.log || true
+          if [ -f /tmp/pi_probe_ok.txt ]; then echo "PROBE OK"; else echo "PROBE FAILED"; fi
+
+      - name: Decrypt dylib payload
+        env:
+          KEY: ${{ secrets.PAYLOAD_KEY }}
+        run: |
+          mkdir -p payload
+          openssl enc -d -aes-256-cbc -pbkdf2 -in payload.enc -out payload/RCAstroSuite-pxm.dylib -pass env:KEY
+          shasum -a 256 payload/RCAstroSuite-pxm.dylib
+
+      - name: Sign module with PI developer identity
+        run: |
+          cat > /tmp/sign.js <<'EOF'
+          var keyPath = File.homeDirectory + "/Library/PixInsight/dev.xssk";
+          var pass = "rcasign";
+          if (!File.exists(keyPath)) {
+             console.writeln("generating key: " + keyPath);
+             Security.generateLocalSigningKeysFile(keyPath, pass);
+          }
+          var mod = "/tmp/RCAstroSuite-pxm.dylib";
+          var out = "/tmp/RCAstroSuite-pxm.xsgn";
+          console.writeln("signing " + mod);
+          Security.generateModuleSignatureFile(out, mod, [], keyPath, pass);
+          console.writeln("signature written: " + out);
+          EOF
+          cp payload/RCAstroSuite-pxm.dylib /tmp/RCAstroSuite-pxm.dylib
+          PI="$(ls -d /Applications/PixInsight*.app | head -1)/Contents/MacOS/PixInsight"
+          timeout 240 "$PI" -r=/tmp/sign.js > /tmp/pi_sign.log 2>&1 || echo "sign exit=$?"
+          echo "---- sign log ----"; tail -40 /tmp/pi_sign.log || true
+          ls -l /tmp/RCAstroSuite-pxm.xsgn || true
+          head -20 /tmp/RCAstroSuite-pxm.xsgn 2>/dev/null || true
+
+      - name: Structure check
+        run: |
+          bash check.sh payload/RCAstroSuite-pxm.dylib || true
+          clang -o loadtest loadtest.c
+          ./loadtest payload/RCAstroSuite-pxm.dylib || true
+
