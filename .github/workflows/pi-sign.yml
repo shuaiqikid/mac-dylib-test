@@ -57,24 +57,33 @@ jobs:
 
       - name: Sign module with PI developer identity
         run: |
+          rm -f /tmp/sign_status.txt /tmp/RCAstroSuite-pxm.xsgn
           cat > /tmp/sign.js <<'EOF'
-          var keyPath = File.homeDirectory + "/Library/PixInsight/dev.xssk";
-          var pass = "rcasign";
-          if (!File.exists(keyPath)) {
-             console.writeln("generating key: " + keyPath);
-             Security.generateLocalSigningKeysFile(keyPath, pass);
+          try {
+             var keyPath = File.homeDirectory + "/Library/PixInsight/dev.xssk";
+             var pass = "rcasign";
+             if (!File.exists(keyPath)) {
+                Security.generateLocalSigningKeysFile(keyPath, pass);
+                File.writeTextFile("/tmp/sign_status.txt", "KEY_CREATED\n");
+             }
+             var mod = "/tmp/RCAstroSuite-pxm.dylib";
+             var out = "/tmp/RCAstroSuite-pxm.xsgn";
+             Security.generateModuleSignatureFile(out, mod, [], keyPath, pass);
+             File.writeTextFile("/tmp/sign_status.txt", "OK " + out + "\n");
+          } catch (e) {
+             File.writeTextFile("/tmp/sign_status.txt", "ERR " + e.toString() + "\n");
           }
-          var mod = "/tmp/RCAstroSuite-pxm.dylib";
-          var out = "/tmp/RCAstroSuite-pxm.xsgn";
-          console.writeln("signing " + mod);
-          Security.generateModuleSignatureFile(out, mod, [], keyPath, pass);
-          console.writeln("signature written: " + out);
           EOF
           cp payload/RCAstroSuite-pxm.dylib /tmp/RCAstroSuite-pxm.dylib
           PI="$(find /Applications -maxdepth 5 -type f -name PixInsight -perm +111 2>/dev/null | head -1)"
           echo "PI=$PI"
-          if [ -n "$PI" ]; then perl -e 'alarm shift; exec @ARGV' 240 "$PI" -r=/tmp/sign.js > /tmp/pi_sign.log 2>&1 || echo "sign exit=$?"; fi
-          echo "---- sign log ----"; tail -40 /tmp/pi_sign.log || true
+          "$PI" -r=/tmp/sign.js > /tmp/pi_sign.log 2>&1 &
+          PID=$!
+          for i in $(seq 1 120); do [ -f /tmp/sign_status.txt ] && break; sleep 1; done
+          sleep 2
+          kill $PID 2>/dev/null || true
+          echo "---- sign status ----"; cat /tmp/sign_status.txt 2>/dev/null || echo "(no status file)"
+          echo "---- sign log ----"; tail -30 /tmp/pi_sign.log || true
           ls -l /tmp/RCAstroSuite-pxm.xsgn || true
           head -20 /tmp/RCAstroSuite-pxm.xsgn 2>/dev/null || true
 
@@ -83,5 +92,6 @@ jobs:
           bash check.sh payload/RCAstroSuite-pxm.dylib || true
           clang -o loadtest loadtest.c
           ./loadtest payload/RCAstroSuite-pxm.dylib || true
+
 
 
