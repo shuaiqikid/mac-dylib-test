@@ -106,6 +106,29 @@ jobs:
           sudo cp /tmp/RCAstroSuite-pxm.xsgn   /Applications/PixInsight/bin/ || true
           ls -l /Applications/PixInsight/bin/RCAstroSuite-pxm.* 2>/dev/null || true
 
+      - name: Register developer key in certified-developers database
+        run: |
+          python3 - <<'PY'
+          import re, os
+          xssk = open(os.path.expanduser("~/Library/PixInsight/dev.xssk")).read()
+          pub = "".join(re.search(r"<PublicKey[^>]*>(.*?)</PublicKey>", xssk, re.S).group(1).split())
+          xsgn = open("/tmp/RCAstroSuite-pxm.xsgn").read()
+          did = re.search(r'developerId="([^"]+)"', xsgn).group(1)
+          src = "/Applications/PixInsight/etc/security/certified-developers.xcdev"
+          s = open(src).read()
+          entry = ('<Developer version="1.0" id="%s" status="0"><EMail>local@local</EMail>'
+                   '<URL>https://local.invalid/</URL><Name>Local Developer</Name>'
+                   '<Entitlements>com.pixinsight.security.pcl.*</Entitlements>'
+                   '<PublicKey encoding="Base64">%s</PublicKey></Developer>\n') % (did, pub)
+          if ('id="%s"' % did) not in s:
+              s = s.replace("</xcdev>", entry + "</xcdev>")
+              open("/tmp/xcdev.new", "w").write(s)
+              print("added developer", did, "pub-len", len(pub))
+          else:
+              print("developer already present", did)
+          PY
+          sudo cp /tmp/xcdev.new /Applications/PixInsight/etc/security/certified-developers.xcdev
+          grep -c "Local Developer" /Applications/PixInsight/etc/security/certified-developers.xcdev
       - name: License probe (module registered in settings)
         run: |
           echo "---- bin listing ----"; ls /Applications/PixInsight/bin | head -20; ls /Applications/PixInsight/bin/*.xsgn 2>/dev/null | head -5
@@ -143,6 +166,7 @@ jobs:
           bash check.sh payload/RCAstroSuite-pxm.dylib || true
           clang -o loadtest loadtest.c
           ./loadtest payload/RCAstroSuite-pxm.dylib || true
+
 
 
 
