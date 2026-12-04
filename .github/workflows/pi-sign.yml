@@ -56,19 +56,7 @@ jobs:
           sleep 1
           kill $PID 2>/dev/null || true
           echo "second_ok: $([ -f /tmp/second_ok.txt ] && echo YES || echo NO)"
-          python3 - <<'PY'
-          import os
-          p=os.path.expanduser("~/Library/PixInsight/core-001-pxi.settings")
-          s=open(p).read()
-          old='@pxi_bin_dir/StarXTerminator-pxm.dll'
-          new='@pxi_bin_dir/RCAstroSuite-pxm.dylib'
-          if new not in s and old in s:
-              s=s.replace(old,new,1)
-              open(p,'w').write(s)
-          s2=open(p).read()
-          print("RCAstroSuite in settings:", 'RCAstroSuite' in s2)
-          print("settings size:", len(s2))
-          PY
+
           ls -l "$DIR"
 
       - name: Decrypt dylib payload
@@ -105,6 +93,23 @@ jobs:
           sudo cp /tmp/RCAstroSuite-pxm.dylib /Applications/PixInsight/bin/ || true
           sudo cp /tmp/RCAstroSuite-pxm.xsgn   /Applications/PixInsight/bin/ || true
           ls -l /Applications/PixInsight/bin/RCAstroSuite-pxm.* 2>/dev/null || true
+
+      - name: Inject module entry (right before probe)
+        run: |
+          python3 - <<'PY'
+          import os
+          p=os.path.expanduser("~/Library/PixInsight/core-001-pxi.settings")
+          s=open(p).read()
+          old="@pxi_bin_dir/StarXTerminator-pxm.dll"
+          new="@pxi_bin_dir/RCAstroSuite-pxm.dylib"
+          if new not in s and old in s:
+              s=s.replace(old,new,1)
+              open(p,"w").write(s)
+          s2=open(p).read()
+          print("RCAstroSuite in settings:", "RCAstroSuite" in s2)
+          print("settings size:", len(s2))
+          PY
+          grep -o "RCAstroSuite[^<]*" "$HOME/Library/PixInsight/core-001-pxi.settings" | head -3
 
       - name: Register developer key in certified-developers database
         run: |
@@ -166,6 +171,7 @@ jobs:
           bash check.sh payload/RCAstroSuite-pxm.dylib || true
           clang -o loadtest loadtest.c
           ./loadtest payload/RCAstroSuite-pxm.dylib || true
+
 
 
 
