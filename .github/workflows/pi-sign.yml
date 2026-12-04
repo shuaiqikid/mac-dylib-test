@@ -6,7 +6,7 @@ on:
 jobs:
   pi:
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -14,15 +14,30 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release download pi-pkg-196 --repo "$GITHUB_REPOSITORY" --pattern '*.pkg'
+          gh release download pi-pkg-196 --repo "$GITHUB_REPOSITORY" --pattern '*.pkg' --clobber
           ls -lh *.pkg
 
       - name: Install PixInsight
         run: |
-          sudo installer -pkg *.pkg -target / -verboseR | tail -5
+          sudo installer -pkg *.pkg -target / -verboseR | tail -3
           find /Applications -maxdepth 4 -name 'PixInsight' -type f
 
-      - name: Install license + settings
+      - name: First launch PI (creates config, no license yet)
+        run: |
+          cat > /tmp/first.js <<'EOF'
+          File.writeTextFile("/tmp/first_ok.txt", "ok");
+          EOF
+          PI="$(find /Applications -maxdepth 5 -type f -name PixInsight -perm +111 2>/dev/null | head -1)"
+          rm -f /tmp/first_ok.txt
+          "$PI" --no-splash --no-startup-check-updates --no-startup-gui-messages -r=/tmp/first.js > /tmp/first.log 2>&1 &
+          PID=$!
+          for i in $(seq 1 45); do [ -f /tmp/first_ok.txt ] && break; sleep 1; done
+          sleep 2
+          kill $PID 2>/dev/null || true
+          echo "first_ok: $([ -f /tmp/first_ok.txt ] && echo YES || echo NO)"
+          ls -la "$HOME/Library/PixInsight" 2>/dev/null || echo "(no config dir)"
+
+      - name: Copy license + settings and reopen
         env:
           KEY: ${{ secrets.PAYLOAD_KEY }}
         run: |
@@ -31,20 +46,34 @@ jobs:
           openssl enc -d -aes-256-cbc -pbkdf2 -in license.enc  -out "$DIR/PixInsightLicense"     -pass env:KEY
           openssl enc -d -aes-256-cbc -pbkdf2 -in settings.enc -out "$DIR/core-001-pxi.settings" -pass env:KEY
           ls -l "$DIR"
-
-      - name: Probe PixInsight scripting
-        run: |
-          cat > /tmp/probe.js <<'EOF'
-          File.writeTextFile("/tmp/pi_probe_ok.txt", "ok");
+          cat > /tmp/second.js <<'EOF'
+          File.writeTextFile("/tmp/second_ok.txt", "ok");
           EOF
           PI="$(find /Applications -maxdepth 5 -type f -name PixInsight -perm +111 2>/dev/null | head -1)"
-          rm -f /tmp/pi_probe_ok.txt
-          "$PI" --no-splash --no-startup-check-updates --no-startup-gui-messages -r=/tmp/probe.js > /tmp/pi_probe.log 2>&1 &
+          rm -f /tmp/second_ok.txt
+          "$PI" --no-splash --no-startup-check-updates --no-startup-gui-messages -r=/tmp/second.js > /tmp/second.log 2>&1 &
           PID=$!
-          for i in $(seq 1 90); do [ -f /tmp/pi_probe_ok.txt ] && break; sleep 1; done
+          for i in $(seq 1 90); do [ -f /tmp/second_ok.txt ] && break; sleep 1; done
           sleep 2
           kill $PID 2>/dev/null || true
-          if [ -f /tmp/pi_probe_ok.txt ]; then echo "PROBE OK"; else echo "PROBE FAILED"; fi
+          echo "second_ok: $([ -f /tmp/second_ok.txt ] && echo YES || echo NO)"
+          echo "---- log tail ----"; tail -10 /tmp/second.log
+          echo "---- settings module section ----"
+          python3 - <<'PY'
+          import os,re
+          p=os.path.expanduser("~/Library/PixInsight/core-001-pxi.settings")
+          s=open(p).read()
+          m=re.search(r'<i k="Modules">(.*?)</i>', s, re.S)
+          print("modules entry present:", bool(m))
+          if m:
+              items=re.findall(r'>([^<>]+)</v>', m.group(1))
+              print("count:", len(items))
+              print("\n".join(items[:5]))
+              print("...")
+              print("\n".join(items[-5:]))
+          for kw in ("Trusted","Signature","Developer","RCAstro"):
+              print(kw, s.count(kw))
+          PY
 
       - name: Decrypt dylib payload
         env:
@@ -80,7 +109,31 @@ jobs:
           sudo cp /tmp/RCAstroSuite-pxm.dylib /Applications/PixInsight/bin/ || true
           sudo cp /tmp/RCAstroSuite-pxm.xsgn   /Applications/PixInsight/bin/ || true
 
-      - name: License probe (load module with -m + run BXT)
+      - name: Install module via InstallModules process
+        run: |
+          cat > /tmp/inst.js <<'EOF'
+          var out = "";
+          try {
+             var P = new InstallModules;
+             out += "class ok\n";
+             try { P.moduleFiles = ["/tmp/RCAstroSuite-pxm.dylib"]; out += "moduleFiles set\n"; } catch(e1) { out += "moduleFiles ERR " + e1 + "\n"; }
+             try { P.files = ["/tmp/RCAstroSuite-pxm.dylib"]; out += "files set\n"; } catch(e2) { out += "files ERR " + e2 + "\n"; }
+             try { var r = P.executeGlobal(); out += "executeGlobal ret=" + r + "\n"; } catch(e3) { out += "executeGlobal ERR " + e3 + "\n"; }
+          } catch(e) { out += "class ERR " + e + "\n"; }
+          try { out += "lsmod: " + Global.ExecuteCommand("lsmod") + "\n"; } catch(e4) { out += "lsmod ERR " + e4 + "\n"; }
+          File.writeTextFile("/tmp/install_status.txt", out);
+          EOF
+          rm -f /tmp/install_status.txt
+          PI="$(find /Applications -maxdepth 5 -type f -name PixInsight -perm +111 2>/dev/null | head -1)"
+          "$PI" --no-splash --no-startup-check-updates --no-startup-gui-messages -r=/tmp/inst.js > /tmp/pi_inst.log 2>&1 &
+          PID=$!
+          for i in $(seq 1 120); do [ -f /tmp/install_status.txt ] && break; sleep 1; done
+          sleep 2
+          kill $PID 2>/dev/null || true
+          echo "---- install status ----"; cat /tmp/install_status.txt 2>/dev/null || echo "(none)"
+          echo "---- pi inst log ----"; cat /tmp/pi_inst.log 2>/dev/null | tail -40
+
+      - name: License probe
         run: |
           cat > /tmp/lic.js <<'EOF'
           var names = [];
@@ -105,7 +158,7 @@ jobs:
           kill $PID 2>/dev/null || true
           echo "---- globals ----"; cat /tmp/mod_names.txt 2>/dev/null || echo "(none)"
           echo "---- result ----"; cat /tmp/lic_result.txt 2>/dev/null || echo "(none)"
-          echo "---- pi log ----"; tail -30 /tmp/pi_lic.log || true
+          echo "---- full pi log ----"; cat /tmp/pi_lic.log 2>/dev/null || true
 
       - name: Structure check
         run: |
