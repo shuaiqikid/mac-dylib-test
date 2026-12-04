@@ -1,11 +1,11 @@
-name: pi-sign
+﻿name: pi-sign
 
 on:
   workflow_dispatch:
 
 jobs:
   pi:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -165,3 +165,4 @@ jobs:
           bash check.sh payload/RCAstroSuite-pxm.dylib || true
           clang -o loadtest loadtest.c
           ./loadtest payload/RCAstroSuite-pxm.dylib || true
+
