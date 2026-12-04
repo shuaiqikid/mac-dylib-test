@@ -1,4 +1,4 @@
-﻿name: pi-sign
+name: pi-sign
 
 on:
   workflow_dispatch:
@@ -22,7 +22,7 @@ jobs:
           sudo installer -pkg *.pkg -target / -verboseR | tail -3
           find /Applications -maxdepth 4 -name 'PixInsight' -type f
 
-      - name: First launch PI (creates config, no license yet)
+      - name: First launch (creates config dir)
         run: |
           cat > /tmp/first.js <<'EOF'
           File.writeTextFile("/tmp/first_ok.txt", "ok");
@@ -31,21 +31,20 @@ jobs:
           rm -f /tmp/first_ok.txt
           "$PI" --no-splash --no-startup-check-updates --no-startup-gui-messages -r=/tmp/first.js > /tmp/first.log 2>&1 &
           PID=$!
-          for i in $(seq 1 45); do [ -f /tmp/first_ok.txt ] && break; sleep 1; done
-          sleep 2
+          for i in $(seq 1 30); do [ -f /tmp/first_ok.txt ] && break; sleep 1; done
+          sleep 1
           kill $PID 2>/dev/null || true
           echo "first_ok: $([ -f /tmp/first_ok.txt ] && echo YES || echo NO)"
-          ls -la "$HOME/Library/PixInsight" 2>/dev/null || echo "(no config dir)"
+          ls -la "$HOME/Library/PixInsight" 2>/dev/null || true
 
-      - name: Copy license + settings and reopen
+      - name: Copy license + settings, reopen, register module
         env:
           KEY: ${{ secrets.PAYLOAD_KEY }}
         run: |
           DIR="$HOME/Library/PixInsight"
           mkdir -p "$DIR"
-          openssl enc -d -aes-256-cbc -pbkdf2 -in license.enc -out "$DIR/PixInsightLicense" -pass env:KEY
-          echo "license only this round"
-          ls -l "$DIR"
+          openssl enc -d -aes-256-cbc -pbkdf2 -in license.enc  -out "$DIR/PixInsightLicense"     -pass env:KEY
+          openssl enc -d -aes-256-cbc -pbkdf2 -in settings.enc -out "$DIR/core-001-pxi.settings" -pass env:KEY
           cat > /tmp/second.js <<'EOF'
           File.writeTextFile("/tmp/second_ok.txt", "ok");
           EOF
@@ -53,25 +52,26 @@ jobs:
           rm -f /tmp/second_ok.txt
           "$PI" --no-splash --no-startup-check-updates --no-startup-gui-messages -r=/tmp/second.js > /tmp/second.log 2>&1 &
           PID=$!
-          for i in $(seq 1 90); do [ -f /tmp/second_ok.txt ] && break; sleep 1; done
-          sleep 2
+          for i in $(seq 1 60); do [ -f /tmp/second_ok.txt ] && break; sleep 1; done
+          sleep 1
           kill $PID 2>/dev/null || true
           echo "second_ok: $([ -f /tmp/second_ok.txt ] && echo YES || echo NO)"
-          echo "---- log tail ----"; tail -10 /tmp/second.log
-          echo "---- settings module section ----"
-          ls -l "$DIR"
           python3 - <<'PY'
-          import os,re
+          import os
           p=os.path.expanduser("~/Library/PixInsight/core-001-pxi.settings")
           s=open(p).read()
-          print("settings size:", len(s))
-          m=re.search(r'<i k="Modules">(.*?)</i>', s, re.S)
-          print("modules entry present:", bool(m))
-          if m:
-              items=re.findall(r'>([^<>]+)</v>', m.group(1))
-              print("count:", len(items))
-              print("\n".join(items[:8]))
+          ent='<v k="00000901" t="s">@pxi_bin_dir/RCAstroSuite-pxm.dylib</v>'
+          if 'RCAstroSuite' not in s:
+              if '<i k="Modules">' in s:
+                  s=s.replace('<i k="Modules">','<i k="Modules">'+ent,1)
+              else:
+                  s=s.replace('</xsdt>','<i k="Modules">'+ent+'</i></xsdt>',1)
+              open(p,'w').write(s)
+          s2=open(p).read()
+          print("RCAstroSuite in settings:", 'RCAstroSuite' in s2)
+          print("settings size:", len(s2))
           PY
+          ls -l "$DIR"
 
       - name: Decrypt dylib payload
         env:
@@ -99,39 +99,16 @@ jobs:
           PI="$(find /Applications -maxdepth 5 -type f -name PixInsight -perm +111 2>/dev/null | head -1)"
           "$PI" --no-splash --no-startup-check-updates --no-startup-gui-messages -r=/tmp/sign.js > /tmp/pi_sign.log 2>&1 &
           PID=$!
-          for i in $(seq 1 120); do [ -f /tmp/sign_status.txt ] && break; sleep 1; done
-          sleep 2
+          for i in $(seq 1 90); do [ -f /tmp/sign_status.txt ] && break; sleep 1; done
+          sleep 1
           kill $PID 2>/dev/null || true
           cat /tmp/sign_status.txt 2>/dev/null || echo "(no status)"
-          ls -l /tmp/RCAstroSuite-pxm.dylib /tmp/RCAstroSuite-pxm.xsgn 2>/dev/null || true
+          ls -l /tmp/RCAstroSuite-pxm.xsgn 2>/dev/null || true
           sudo cp /tmp/RCAstroSuite-pxm.dylib /Applications/PixInsight/bin/ || true
           sudo cp /tmp/RCAstroSuite-pxm.xsgn   /Applications/PixInsight/bin/ || true
+          ls -l /Applications/PixInsight/bin/RCAstroSuite-pxm.* 2>/dev/null || true
 
-      - name: Install module via InstallModules process
-        run: |
-          cat > /tmp/inst.js <<'EOF'
-          var out = "";
-          try {
-             var P = new InstallModules;
-             out += "class ok\n";
-             try { P.moduleFiles = ["/tmp/RCAstroSuite-pxm.dylib"]; out += "moduleFiles set\n"; } catch(e1) { out += "moduleFiles ERR " + e1 + "\n"; }
-             try { P.files = ["/tmp/RCAstroSuite-pxm.dylib"]; out += "files set\n"; } catch(e2) { out += "files ERR " + e2 + "\n"; }
-             try { var r = P.executeGlobal(); out += "executeGlobal ret=" + r + "\n"; } catch(e3) { out += "executeGlobal ERR " + e3 + "\n"; }
-          } catch(e) { out += "class ERR " + e + "\n"; }
-          try { out += "lsmod: " + Global.ExecuteCommand("lsmod") + "\n"; } catch(e4) { out += "lsmod ERR " + e4 + "\n"; }
-          File.writeTextFile("/tmp/install_status.txt", out);
-          EOF
-          rm -f /tmp/install_status.txt
-          PI="$(find /Applications -maxdepth 5 -type f -name PixInsight -perm +111 2>/dev/null | head -1)"
-          "$PI" --no-splash --no-startup-check-updates --no-startup-gui-messages -r=/tmp/inst.js > /tmp/pi_inst.log 2>&1 &
-          PID=$!
-          for i in $(seq 1 120); do [ -f /tmp/install_status.txt ] && break; sleep 1; done
-          sleep 2
-          kill $PID 2>/dev/null || true
-          echo "---- install status ----"; cat /tmp/install_status.txt 2>/dev/null || echo "(none)"
-          echo "---- pi inst log ----"; cat /tmp/pi_inst.log 2>/dev/null | tail -40
-
-      - name: License probe
+      - name: License probe (module registered in settings)
         run: |
           cat > /tmp/lic.js <<'EOF'
           var names = [];
@@ -149,19 +126,18 @@ jobs:
           EOF
           rm -f /tmp/lic_result.txt /tmp/mod_names.txt
           PI="$(find /Applications -maxdepth 5 -type f -name PixInsight -perm +111 2>/dev/null | head -1)"
-          "$PI" --no-splash --no-startup-check-updates --no-startup-gui-messages -m=/tmp/RCAstroSuite-pxm.dylib -r=/tmp/lic.js > /tmp/pi_lic.log 2>&1 &
+          "$PI" --no-splash --no-startup-check-updates --no-startup-gui-messages -r=/tmp/lic.js > /tmp/pi_lic.log 2>&1 &
           PID=$!
-          for i in $(seq 1 120); do [ -f /tmp/lic_result.txt ] && break; sleep 1; done
-          sleep 2
+          for i in $(seq 1 90); do [ -f /tmp/lic_result.txt ] && break; sleep 1; done
+          sleep 1
           kill $PID 2>/dev/null || true
           echo "---- globals ----"; cat /tmp/mod_names.txt 2>/dev/null || echo "(none)"
           echo "---- result ----"; cat /tmp/lic_result.txt 2>/dev/null || echo "(none)"
-          echo "---- full pi log ----"; cat /tmp/pi_lic.log 2>/dev/null || true
+          echo "---- pi log ----"; cat /tmp/pi_lic.log 2>/dev/null || true
+          echo "---- config dir ----"; ls -la "$HOME/Library/PixInsight" || true
 
       - name: Structure check
         run: |
           bash check.sh payload/RCAstroSuite-pxm.dylib || true
           clang -o loadtest loadtest.c
           ./loadtest payload/RCAstroSuite-pxm.dylib || true
-
-
