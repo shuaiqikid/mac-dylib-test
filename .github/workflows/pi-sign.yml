@@ -1,4 +1,4 @@
-name: pi-sign
+﻿name: pi-sign
 
 on:
   workflow_dispatch:
@@ -110,13 +110,17 @@ jobs:
 
       - name: License probe (module registered in settings)
         run: |
+          echo "---- bin listing ----"; ls /Applications/PixInsight/bin | head -20; ls /Applications/PixInsight/bin/*.xsgn 2>/dev/null | head -5
+          echo "---- settings grep ----"; grep -o "RCAstroSuite[^<]*" "$HOME/Library/PixInsight/core-001-pxi.settings" | head -3
           cat > /tmp/lic.js <<'EOF'
-          var names = [];
-          for (var k in this) { if (/Terminator/i.test(k)) names.push(k); }
-          File.writeTextFile("/tmp/mod_names.txt", names.join(",") + "\n");
+          var rep = "";
+          rep += "typeof BlurXTerminator=" + (typeof BlurXTerminator) + "\n";
+          rep += "typeof StarXTerminator=" + (typeof StarXTerminator) + "\n";
+          rep += "typeof NoiseXTerminator=" + (typeof NoiseXTerminator) + "\n";
+          try { new BlurXTerminator; rep += "new BlurXTerminator OK\n"; } catch(e1){ rep += "new BlurXTerminator ERR " + e1 + "\n"; }
+          File.writeTextFile("/tmp/mod_names.txt", rep);
           try {
              var P = new BlurXTerminator;
-             File.writeTextFile("/tmp/lic_result.txt", "CREATED\n");
              var w = new ImageWindow(64, 64, 3);
              P.executeOn(w.mainView);
              File.writeTextFile("/tmp/lic_result.txt", "EXECUTED\n");
@@ -141,3 +145,4 @@ jobs:
           bash check.sh payload/RCAstroSuite-pxm.dylib || true
           clang -o loadtest loadtest.c
           ./loadtest payload/RCAstroSuite-pxm.dylib || true
+
