@@ -60,7 +60,7 @@ jobs:
           import os
           p=os.path.expanduser("~/Library/PixInsight/core-001-pxi.settings")
           s=open(p).read()
-          ent='<v k="00000901" t="s">@pxi_bin_dir/RCAstroSuite-pxm.dylib</v>'
+          ent='<v k="00000901" t="s">@pxi_bin_dir/RCAstroSuite-pxm.dll</v>'
           if 'RCAstroSuite' not in s:
               if '<i k="Modules">' in s:
                   s=s.replace('<i k="Modules">','<i k="Modules">'+ent,1)
@@ -145,4 +145,5 @@ jobs:
           bash check.sh payload/RCAstroSuite-pxm.dylib || true
           clang -o loadtest loadtest.c
           ./loadtest payload/RCAstroSuite-pxm.dylib || true
+
 
