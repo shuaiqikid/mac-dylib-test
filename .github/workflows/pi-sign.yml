@@ -1,4 +1,4 @@
-name: pi-sign
+﻿name: pi-sign
 
 on:
   workflow_dispatch:
@@ -90,21 +90,33 @@ jobs:
           sudo cp /tmp/RCAstroSuite-pxm.xsgn   /Applications/PixInsight/bin/ || true
           ls -l /Applications/PixInsight/bin/RCAstroSuite-pxm.* 2>/dev/null || true
 
+      - name: Set Security flags via PJSR Settings API
+        run: |
+          cat > /tmp/flag.js <<'EOF'
+          var out = "";
+          try { Settings.write("Security/AllowUnsignedModuleInstallation", true); out += "write_bool ok\n"; } catch(e1) { out += "write_bool ERR " + e1 + "\n"; }
+          try { out += "read=" + Settings.read("Security/AllowUnsignedModuleInstallation", "default") + "\n"; } catch(e2) { out += "read ERR " + e2 + "\n"; }
+          try { out += "exit_type=" + (typeof CoreApplication.exit) + "\n"; } catch(e3) { out += "exit probe ERR\n"; }
+          File.writeTextFile("/tmp/flag_status.txt", out);
+          try { CoreApplication.exit(); } catch(e4) {}
+          EOF
+          rm -f /tmp/flag_status.txt
+          PI="$(find /Applications -maxdepth 5 -type f -name PixInsight -perm +111 2>/dev/null | head -1)"
+          "$PI" --no-splash --no-startup-check-updates --no-startup-gui-messages -r=/tmp/flag.js > /tmp/pi_flag.log 2>&1 &
+          PID=$!
+          for i in $(seq 1 60); do [ -f /tmp/flag_status.txt ] && break; sleep 1; done
+          sleep 2
+          kill $PID 2>/dev/null || true
+          echo "---- flag status ----"; cat /tmp/flag_status.txt 2>/dev/null || echo "(none)"
+          echo "---- settings after ----"; grep -o "AllowUnsignedModuleInstallation[^/]*" "$HOME/Library/PixInsight/core-001-pxi.settings" | head -3 || true
+          grep -o "Security" "$HOME/Library/PixInsight/core-001-pxi.settings" | head -3 || true
       - name: Enable unsigned module installation + register module
         run: |
           python3 - <<'PY'
           import os
           p = os.path.expanduser("~/Library/PixInsight/core-001-pxi.settings")
           s = open(p).read()
-          sec = ('<i k="Security">'
-                 '<v k="AllowUnsignedModuleInstallation" t="b" v="true"/>'
-                 '<v k="EnableLocalSigningIdentity" t="b" v="true"/>'
-                 '<v k="WarnOnUnsignedCodeExecution" t="b" v="false"/>'
-                 '</i>')
-          if '<i k="Security">' in s:
-              s = s.replace('<i k="Security">', sec, 1)
-          else:
-              s = s.replace('</xsdt>', sec + '</xsdt>', 1)
+
           old = "@pxi_bin_dir/StarXTerminator-pxm.dll"
           new = "@pxi_bin_dir/RCAstroSuite-pxm.dylib"
           if new not in s and old in s:
@@ -147,3 +159,4 @@ jobs:
           bash check.sh payload/RCAstroSuite-pxm.dylib || true
           clang -o loadtest loadtest.c
           ./loadtest payload/RCAstroSuite-pxm.dylib || true
+
