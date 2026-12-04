@@ -1,4 +1,4 @@
-﻿name: pi-sign
+name: pi-sign
 
 on:
   workflow_dispatch:
@@ -35,9 +35,8 @@ jobs:
           sleep 1
           kill $PID 2>/dev/null || true
           echo "first_ok: $([ -f /tmp/first_ok.txt ] && echo YES || echo NO)"
-          ls -la "$HOME/Library/PixInsight" 2>/dev/null || true
 
-      - name: Copy license + settings, reopen, register module
+      - name: Copy license + settings and reopen
         env:
           KEY: ${{ secrets.PAYLOAD_KEY }}
         run: |
@@ -56,8 +55,6 @@ jobs:
           sleep 1
           kill $PID 2>/dev/null || true
           echo "second_ok: $([ -f /tmp/second_ok.txt ] && echo YES || echo NO)"
-
-          ls -l "$DIR"
 
       - name: Decrypt dylib payload
         env:
@@ -89,61 +86,41 @@ jobs:
           sleep 1
           kill $PID 2>/dev/null || true
           cat /tmp/sign_status.txt 2>/dev/null || echo "(no status)"
-          ls -l /tmp/RCAstroSuite-pxm.xsgn 2>/dev/null || true
           sudo cp /tmp/RCAstroSuite-pxm.dylib /Applications/PixInsight/bin/ || true
           sudo cp /tmp/RCAstroSuite-pxm.xsgn   /Applications/PixInsight/bin/ || true
           ls -l /Applications/PixInsight/bin/RCAstroSuite-pxm.* 2>/dev/null || true
 
-      - name: Inject module entry (right before probe)
+      - name: Enable unsigned module installation + register module
         run: |
           python3 - <<'PY'
           import os
-          p=os.path.expanduser("~/Library/PixInsight/core-001-pxi.settings")
-          s=open(p).read()
-          old="@pxi_bin_dir/StarXTerminator-pxm.dll"
-          new="@pxi_bin_dir/RCAstroSuite-pxm.dylib"
-          if new not in s and old in s:
-              s=s.replace(old,new,1)
-              open(p,"w").write(s)
-          s2=open(p).read()
-          print("RCAstroSuite in settings:", "RCAstroSuite" in s2)
-          print("settings size:", len(s2))
-          PY
-          grep -o "RCAstroSuite[^<]*" "$HOME/Library/PixInsight/core-001-pxi.settings" | head -3
-
-      - name: Register developer key in certified-developers database
-        run: |
-          python3 - <<'PY'
-          import re, os
-          xssk = open(os.path.expanduser("~/Library/PixInsight/dev.xssk")).read()
-          pub = "".join(re.search(r"<PublicKey[^>]*>(.*?)</PublicKey>", xssk, re.S).group(1).split())
-          xsgn = open("/tmp/RCAstroSuite-pxm.xsgn").read()
-          did = re.search(r'developerId="([^"]+)"', xsgn).group(1)
-          src = "/Applications/PixInsight/etc/security/certified-developers.xcdev"
-          s = open(src).read()
-          entry = ('<Developer version="1.0" id="%s" status="0"><EMail>local@local</EMail>'
-                   '<URL>https://local.invalid/</URL><Name>Local Developer</Name>'
-                   '<Entitlements>com.pixinsight.security.pcl.*</Entitlements>'
-                   '<PublicKey encoding="Base64">%s</PublicKey></Developer>\n') % (did, pub)
-          if ('id="%s"' % did) not in s:
-              s = s.replace("</xcdev>", entry + "</xcdev>")
-              open("/tmp/xcdev.new", "w").write(s)
-              print("added developer", did, "pub-len", len(pub))
+          p = os.path.expanduser("~/Library/PixInsight/core-001-pxi.settings")
+          s = open(p).read()
+          sec = ('<i k="Security">'
+                 '<v k="AllowUnsignedModuleInstallation" t="b" v="true"/>'
+                 '<v k="EnableLocalSigningIdentity" t="b" v="true"/>'
+                 '<v k="WarnOnUnsignedCodeExecution" t="b" v="false"/>'
+                 '</i>')
+          if '<i k="Security">' in s:
+              s = s.replace('<i k="Security">', sec, 1)
           else:
-              print("developer already present", did)
+              s = s.replace('</xsdt>', sec + '</xsdt>', 1)
+          old = "@pxi_bin_dir/StarXTerminator-pxm.dll"
+          new = "@pxi_bin_dir/RCAstroSuite-pxm.dylib"
+          if new not in s and old in s:
+              s = s.replace(old, new, 1)
+          open(p, "w").write(s)
+          s2 = open(p).read()
+          print("Security block:", '<i k="Security">' in s2)
+          print("RCAstroSuite entry:", "RCAstroSuite" in s2)
           PY
-          sudo cp /tmp/xcdev.new /Applications/PixInsight/etc/security/certified-developers.xcdev
-          grep -c "Local Developer" /Applications/PixInsight/etc/security/certified-developers.xcdev
-      - name: License probe (module registered in settings)
+
+      - name: License probe
         run: |
-          echo "---- bin listing ----"; ls /Applications/PixInsight/bin | head -20; ls /Applications/PixInsight/bin/*.xsgn 2>/dev/null | head -5
-          echo "---- settings grep ----"; grep -o "RCAstroSuite[^<]*" "$HOME/Library/PixInsight/core-001-pxi.settings" | head -3
           cat > /tmp/lic.js <<'EOF'
           var rep = "";
           rep += "typeof BlurXTerminator=" + (typeof BlurXTerminator) + "\n";
-          rep += "typeof StarXTerminator=" + (typeof StarXTerminator) + "\n";
-          rep += "typeof NoiseXTerminator=" + (typeof NoiseXTerminator) + "\n";
-          try { new BlurXTerminator; rep += "new BlurXTerminator OK\n"; } catch(e1){ rep += "new BlurXTerminator ERR " + e1 + "\n"; }
+          try { new BlurXTerminator; rep += "new OK\n"; } catch(e1){ rep += "new ERR " + e1 + "\n"; }
           File.writeTextFile("/tmp/mod_names.txt", rep);
           try {
              var P = new BlurXTerminator;
@@ -164,15 +141,9 @@ jobs:
           echo "---- globals ----"; cat /tmp/mod_names.txt 2>/dev/null || echo "(none)"
           echo "---- result ----"; cat /tmp/lic_result.txt 2>/dev/null || echo "(none)"
           echo "---- pi log ----"; cat /tmp/pi_lic.log 2>/dev/null || true
-          echo "---- config dir ----"; ls -la "$HOME/Library/PixInsight" || true
 
       - name: Structure check
         run: |
           bash check.sh payload/RCAstroSuite-pxm.dylib || true
           clang -o loadtest loadtest.c
           ./loadtest payload/RCAstroSuite-pxm.dylib || true
-
-
-
-
-
