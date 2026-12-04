@@ -1,4 +1,4 @@
-﻿name: pi-sign
+name: pi-sign
 
 on:
   workflow_dispatch:
@@ -116,14 +116,15 @@ jobs:
           import os
           p = os.path.expanduser("~/Library/PixInsight/core-001-pxi.settings")
           s = open(p).read()
-
+          s = s.replace('k="AllowUnsignedModuleInstallation" t="b" v="false"',
+                        'k="AllowUnsignedModuleInstallation" t="b" v="true"')
           old = "@pxi_bin_dir/StarXTerminator-pxm.dll"
           new = "@pxi_bin_dir/RCAstroSuite-pxm.dylib"
           if new not in s and old in s:
               s = s.replace(old, new, 1)
           open(p, "w").write(s)
           s2 = open(p).read()
-          print("Security block:", '<i k="Security">' in s2)
+          print("unsigned allowed:", 'AllowUnsignedModuleInstallation" t="b" v="true"' in s2)
           print("RCAstroSuite entry:", "RCAstroSuite" in s2)
           PY
 
@@ -159,4 +160,5 @@ jobs:
           bash check.sh payload/RCAstroSuite-pxm.dylib || true
           clang -o loadtest loadtest.c
           ./loadtest payload/RCAstroSuite-pxm.dylib || true
+
 
