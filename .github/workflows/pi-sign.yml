@@ -146,7 +146,7 @@ jobs:
           EOF
           rm -f /tmp/lic_result.txt /tmp/mod_names.txt
           PI="$(find /Applications -maxdepth 5 -type f -name PixInsight -perm +111 2>/dev/null | head -1)"
-          "$PI" --no-splash --no-startup-check-updates --no-startup-gui-messages -r=/tmp/lic.js > /tmp/pi_lic.log 2>&1 &
+          "$PI" --no-splash --no-startup-check-updates --no-startup-gui-messages -m=/tmp/RCAstroSuite-pxm.dylib -r=/tmp/lic.js > /tmp/pi_lic.log 2>&1 &
           PID=$!
           for i in $(seq 1 90); do [ -f /tmp/lic_result.txt ] && break; sleep 1; done
           sleep 1
